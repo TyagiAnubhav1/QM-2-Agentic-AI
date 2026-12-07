@@ -6,27 +6,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analytics import DIMENSIONS, LEVERS, REQUIRED, DataError, Portfolio, load_orders, seek_goal, segment_summary
+from visuals import AMBER, NAVY, RED, TEAL, chart_layout, cover, operations, operations_cover, plot, scenario_bridge, segment_map
 
 
 st.set_page_config(page_title="Commerce Profitability", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
-st.html("""
-<style>
-.block-container { max-width: 1430px; padding-top: 2.3rem; }
-.report-header { border-radius: 16px; padding: 30px 32px; margin-bottom: 20px;
-  color: #f5fcff; background: linear-gradient(115deg,#102638,#153e50 65%,#14665f); }
-.report-header h1 { color: #fff; margin: 0; padding: 0; font-size: clamp(1.7rem,3vw,2.6rem); }
-.report-header p { color: #d4e6eb; margin: 8px 0 0; }
-[data-testid="stMetric"] { background: #fff; border: 1px solid #dde5ec;
-  padding: 13px 15px; border-radius: 13px; height: 100%; }
-[data-testid="stMetricValue"] { font-size: clamp(1.05rem, 2vw, 1.65rem); }
-</style>
-<div class="report-header"><h1>Commerce Profitability</h1>
-<p>Find where sales turn into profit, and test what management can change.</p></div>
-""")
-
-TEAL = "#0B796F"
-NAVY = "#204763"
-RED = "#B43C4F"
+cover()
 
 
 def money(value: float) -> str:
@@ -45,14 +29,6 @@ def compact(value: float) -> str:
 
 def percent(value: float) -> str:
     return f"{value:.2%}" if np.isfinite(value) else "—"
-
-
-def chart_layout(fig: go.Figure, *, height: int = 335) -> go.Figure:
-    return fig.update_layout(
-        template="plotly_white", height=height, margin=dict(l=12, r=16, t=18, b=22),
-        font=dict(color="#203849"), paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)", hoverlabel=dict(font_size=13), modebar_remove=["toImage"],
-    )
 
 
 def show_filters(orders: pd.DataFrame) -> pd.DataFrame:
@@ -105,25 +81,32 @@ def performance(orders: pd.DataFrame, portfolio: Portfolio) -> None:
     operational[2].caption(f"{len(hours):,} orders with actual times" if len(hours) else "No actual times supplied")
 
     bridge, comparison = st.columns([1.12, 1])
-    with bridge:
+    with bridge, st.container(border=True):
         st.subheader("Sales-to-profit bridge")
         names = ["Gross", "Discounts", "Refunds", "Product", "Delivery", "Returns<br>handling", "Profit"]
         values = [base.gross, -base.discount, -base.refunds, -base.product_cost, -base.delivery, -base.handling, 0]
         waterfall = go.Figure(go.Waterfall(
             x=names, y=values, measure=["absolute"] + ["relative"] * 5 + ["total"],
+            customdata=[*values[:-1], base.profit],
             totals=dict(marker=dict(color=TEAL)), increasing=dict(marker=dict(color=NAVY)),
-            decreasing=dict(marker=dict(color=RED)), connector=dict(line=dict(color="#9BB0BD")),
-            hovertemplate="%{x}: ₹%{y:,.2f}<extra></extra>",
+            decreasing=dict(marker=dict(color=AMBER)), connector=dict(line=dict(color="#9BB0BD")),
+            hovertemplate="%{x}: ₹%{customdata:,.2f}<extra></extra>",
         ))
+        waterfall.update_yaxes(tickformat="~s", title="₹")
         st.plotly_chart(chart_layout(waterfall), width="stretch", key="bridge")
-    with comparison:
+        st.caption("Subtract markdowns, refunded sales and costs to arrive at contribution.")
+    with comparison, st.container(border=True):
         if "Date" in orders and orders["Date"].notna().any():
             st.subheader("Revenue and profit over time")
             daily = segment_summary(orders, "Date").sort_index()
             figure = go.Figure()
             for field, color in (("Revenue", NAVY), ("Profit", TEAL)):
                 figure.add_scatter(x=daily.index, y=daily[field], name=field, mode="lines+markers",
-                                   line=dict(color=color, width=2), marker=dict(size=4))
+                                   line=dict(color=color, width=2.5), marker=dict(size=4),
+                                   fill="tozeroy" if field == "Revenue" else None,
+                                   fillcolor="#dcebe8" if field == "Revenue" else None,
+                                   hovertemplate="₹%{y:,.2f}")
+            figure.update_yaxes(tickformat="~s", title="₹")
             figure.update_layout(legend=dict(orientation="h", y=1.13), hovermode="x unified")
             st.plotly_chart(chart_layout(figure), width="stretch", key="trend")
             st.caption("Orders without a valid date are omitted from this chart only.")
@@ -185,16 +168,27 @@ def management_insights(orders: pd.DataFrame, portfolio: Portfolio) -> None:
 
     priorities = sorted(((isolated_lift(i), label) for i, label in enumerate(LEVERS)), reverse=True)
     with st.container(border=True):
-        st.markdown("**Interventions to assess first**")
+        st.subheader("Interventions to assess first")
         actions = {
             "Markdown reduction": "Review promotions in high-sales, low-margin segments; pilot smaller markdowns and measure volume response.",
             "Returns prevented": "Investigate defect, fit and expectation issues in high-return segments; measure prevention cost.",
             "Delivery cost reduction": "Compare fulfillment routes and carrier terms without compromising on-time performance.",
         }
-        for uplift, label in priorities:
-            if uplift > 0.005:
-                st.write(f"**{label}** · {money(uplift)} modeled contribution lift at a 10% change. {actions[label]}")
-        if priorities[0][0] <= 0.005:
+        material = [(uplift, label) for uplift, label in priorities if uplift > 0.005]
+        if material:
+            visual, recommendations = st.columns([1.1, 1])
+            with visual:
+                values, labels = zip(*reversed(material))
+                figure = go.Figure(go.Bar(
+                    x=values, y=labels, orientation="h", marker_color=TEAL,
+                    hovertemplate="%{y}<br>₹%{x:,.2f} modeled lift<extra></extra>",
+                ))
+                figure.update_xaxes(title="Modeled contribution lift (₹)", tickformat="~s")
+                plot(figure, "intervention_lift", 248)
+            with recommendations:
+                for uplift, label in material:
+                    st.write(f"**{label} · {compact(uplift)}**  \n{actions[label]}")
+        else:
             st.write("None of the three modeled levers has a material 10% lift for this selection.")
         st.caption("Ranked by separate 10% sensitivities at fixed volume. The lifts are not additive or guaranteed; "
                    "use Scenario Lab to evaluate combinations and consider implementation costs.")
@@ -213,6 +207,7 @@ def segments(orders: pd.DataFrame) -> None:
     )
     order = settings[2].selectbox("Show first", ["Lowest", "Highest"], key="scope_sort")
     summary = segment_summary(orders, column)
+    segment_map(summary)
     shown = summary.dropna(subset=[metric]).sort_values(metric, ascending=order == "Lowest").head(12).iloc[::-1]
     if not shown.empty:
         as_percentage = metric in {"Margin", "Return rate"}
@@ -309,7 +304,9 @@ def scenario_lab(portfolio: Portfolio) -> None:
     result_cols[0].metric("Modeled contribution", compact(scenario.profit), f"{money(scenario.profit - base.profit)} vs historical")
     result_cols[1].metric("Modeled margin", percent(scenario.margin))
     result_cols[2].metric("Modeled return rate", percent(scenario.return_rate))
-    st.dataframe(compare(base, scenario), hide_index=True, width="stretch")
+    scenario_bridge(base, scenario)
+    with st.expander("See historical vs. modeled figures"):
+        st.dataframe(compare(base, scenario), hide_index=True, width="stretch")
 
     st.subheader("Find a path to your target")
     target_col, type_col = st.columns([1, 1])
@@ -385,6 +382,16 @@ if st.session_state.get("active_upload_id") != upload_id:
 
 if content is None:
     st.info("Upload a compatible CSV in the sidebar to see the dashboard. Any filename ending in .csv works.")
+    left, right = st.columns([1.25, 1])
+    with left:
+        operations_cover()
+    with right, st.container(border=True):
+        st.subheader("What you can investigate")
+        st.markdown(
+            "**Performance** · Reconcile sales, discounts and costs.\n\n"
+            "**Segments** · Compare revenue, margin and return rates.\n\n"
+            "**Scenario Lab** · Test interventions and work backward from a profit target."
+        )
     with st.expander("Required columns and file format"):
         st.write("Use a UTF-8, comma-separated file with one row per order. "
                  "Required financial columns and accepted formats are listed below.")
@@ -404,12 +411,16 @@ if active.empty:
     st.stop()
 
 portfolio = Portfolio.from_orders(active)
-dashboard, drilldown, scenarios, methodology = st.tabs(["Overview", "Segment drill-down", "Scenario Lab", "Definitions & data quality"])
+dashboard, drilldown, service, scenarios, methodology = st.tabs([
+    "Overview", "Segment drill-down", "Delivery & returns", "Scenario Lab", "Definitions & data quality",
+])
 with dashboard:
     performance(active, portfolio)
     management_insights(active, portfolio)
 with drilldown:
     segments(active)
+with service:
+    operations(active)
 with scenarios:
     scenario_lab(portfolio)
 with methodology:
