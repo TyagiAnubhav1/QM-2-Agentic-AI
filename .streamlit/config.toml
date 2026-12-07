@@ -1,0 +1,18 @@
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"
+disableDataExport = true
+showErrorDetails = "none"
+
+[server]
+maxUploadSize = 20
+
+[theme]
+base = "light"
+primaryColor = "#0B796F"
+backgroundColor = "#F5F7FA"
+secondaryBackgroundColor = "#EAF0F5"
+textColor = "#14283A"
+font = "sans-serif"
